@@ -4,3 +4,4 @@ lpips
 scikit-image
 opencv-python
 numpy
+pyinstaller
