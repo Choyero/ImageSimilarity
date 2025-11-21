@@ -1,0 +1,6 @@
+torch
+torchvision
+lpips
+scikit-image
+opencv-python
+numpy
