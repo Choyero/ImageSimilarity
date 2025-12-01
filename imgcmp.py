@@ -30,8 +30,33 @@ def torch_load_override(f, *args, **kwargs):
 
 torch.load = torch_load_override
 
-# ===== Initialize LPIPS =====
-loss_fn = lpips.LPIPS(net='squeeze')  # CPU-only
+# ===== Device Detection =====
+def get_device():
+    """Get the best available device for computation"""
+    if torch.backends.mps.is_available():
+        device = torch.device("mps")
+        print("Using MPS (Metal Performance Shaders) for GPU acceleration", file=sys.stderr)
+    elif torch.cuda.is_available():
+        device = torch.device("cuda")
+        print("Using CUDA for GPU acceleration", file=sys.stderr)
+    else:
+        device = torch.device("cpu")
+        print("Using CPU (no GPU acceleration available)", file=sys.stderr)
+    return device
+
+# ===== Lazy LPIPS initialization =====
+_loss_fn = None
+_device = None
+
+def get_lpips_model():
+    """Lazy initialization of LPIPS model"""
+    global _loss_fn, _device
+    if _loss_fn is None:
+        _device = get_device()
+        print("Initializing LPIPS model...", file=sys.stderr)
+        _loss_fn = lpips.LPIPS(net='squeeze').to(_device)
+        print("LPIPS model initialized.", file=sys.stderr)
+    return _loss_fn, _device
 
 # ===== Image loading and processing =====
 def load_and_resize(path, size=(512,512)):
@@ -42,14 +67,15 @@ def load_and_resize(path, size=(512,512)):
     img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
     return img
 
-def to_lpips_tensor(img):
+def to_lpips_tensor(img, device):
     t = torch.from_numpy(img).permute(2,0,1).unsqueeze(0).float() / 255.0
     t = (t - 0.5) * 2.0
-    return t
+    return t.to(device)
 
 def compute_lpips(imgA, imgB):
-    a = to_lpips_tensor(imgA)
-    b = to_lpips_tensor(imgB)
+    loss_fn, device = get_lpips_model()
+    a = to_lpips_tensor(imgA, device)
+    b = to_lpips_tensor(imgB, device)
     with torch.no_grad():
         d = loss_fn(a, b)
     return float(d.item())
@@ -87,7 +113,7 @@ def main():
     hd = color_hist_dist(imgA, imgB)
     score = combined_score(lp, ss, hd)
 
-    result = "PASS" if score <= 0.08 else ("PARTIAL" if score <= 0.16 else "FAIL")
+    result = "PASS" if score <= 0.04 else ("PARTIAL" if score <= 0.10 else "FAIL")
 
     if args.json:
         import json
